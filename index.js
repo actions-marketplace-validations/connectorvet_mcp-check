@@ -20,7 +20,7 @@ const RETRY_MS = 65000;
 
 async function check(api, url) {
   const q = new URLSearchParams({ url, src: "github-action", ref: process.env.GITHUB_REPOSITORY || "" });
-  const res = await fetch(`${api.replace(/\/$/, "")}/api/check?${q}`, { headers: { accept: "application/json", "user-agent": "connectorvet-action/1" } });
+  const res = await fetch(`${api.replace(/\/$/, "")}/api/check?${q}`, { headers: { accept: "application/json", "user-agent": "connectorvet-action/2" } });
   const body = await res.json().catch(() => null);
   if (!body) throw new Error(`The check API answered ${res.status} without JSON.`);
   if (body.ok === false) {
@@ -39,7 +39,7 @@ const gh = async (method, path, body) => {
   const token = input("github-token");
   const res = await fetch(`${(process.env.GITHUB_API_URL || "https://api.github.com").replace(/\/$/, "")}${path}`, {
     method, body: body ? JSON.stringify(body) : undefined,
-    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "connectorvet-action/1", ...(body ? { "content-type": "application/json" } : {}) },
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "connectorvet-action/2", ...(body ? { "content-type": "application/json" } : {}) },
   });
   if (!res.ok) {
     const e = new Error(res.status === 403 || res.status === 404
@@ -79,7 +79,7 @@ function commentBody(r, report, verdictText, marker) {
   const bad = r.steps.filter(s => s.status === "fail" || s.status === "warn");
   const lines = [marker,
     `### ${head} ${esc(verdictText)}: \`${String(r.target).replace(/`/g, "")}\``, "",
-    r.head && !bad.length ? "Claude's path passes, but another assistant can't rely on this server. See the assistants line and the report." : bad.length ? `${bad.length} step${bad.length > 1 ? "s" : ""} need${bad.length > 1 ? "" : "s"} a fix before users can rely on this server.` : "Every step of Claude's path passed.", "",
+    r.head && !bad.length ? "Claude's path passes, but another assistant can't rely on this server. See the assistants line and the report." : bad.length ? `${bad.length} step${bad.length > 1 ? "s" : ""} need${bad.length > 1 ? "" : "s"} a fix before users can rely on this server.` : (Array.isArray(r.clients) && r.clients.length ? "Every step passed." : "Every step of Claude's path passed."), "",
     ...(assistantsLine(r) ? [assistantsLine(r), ""] : []),
     "| | Step | Result | Fix |", "|---|---|---|---|",
     ...r.steps.map(s => `| ${ICON[s.status] || ""} | ${esc(s.name)} | ${esc(s.detail)}${s.ms != null ? ` (${s.ms} ms)` : ""} | ${s.status === "pass" ? "" : esc(s.fix)} |`),
@@ -115,7 +115,7 @@ async function prComment(r, report, verdictText) {
     }
     // changes: a healthy check posts nothing new, but still turns an earlier warning comment green.
     if (found) { await gh("PATCH", `/repos/${repo}/issues/comments/${found.id}`, { body }); say(`Updated the check comment on PR #${n}.`); }
-    else if (mode === "always" || r.verdict !== "healthy" || r.head || (r.clients || []).some(c => c.verdict === "broken")) { await gh("POST", `/repos/${repo}/issues/${n}/comments`, { body }); say(`Commented on PR #${n}.`); }
+    else if (mode === "always" || r.verdict !== "healthy" || (r.worst && r.worst !== "healthy") || r.head || (r.clients || []).some(c => c.verdict === "broken")) { await gh("POST", `/repos/${repo}/issues/${n}/comments`, { body }); say(`Commented on PR #${n}.`); }
   }
 }
 
@@ -124,9 +124,9 @@ async function prComment(r, report, verdictText) {
   const retries = Math.max(0, Math.min(5, Number(input("retries", "1")) || 0));
   if (!url) { console.log("::error::Set the url input to your MCP endpoint."); process.exit(1); }
   if (!["fail", "warn", "never"].includes(failOn)) { console.log("::error::fail-on must be fail, warn or never."); process.exit(1); }
-  // Which assistants gate the job: claude (default), any of claude, chatgpt, copilot, gemini, or all.
+  // Which assistants gate the job: all (default), or any of claude, chatgpt, copilot, gemini.
   const IDS = ["claude", "chatgpt", "copilot", "gemini"];
-  const raw = input("assistants", "claude").toLowerCase().split(/[\s,]+/).filter(Boolean);
+  const raw = input("assistants", "all").toLowerCase().split(/[\s,]+/).filter(Boolean);
   const gate = raw.includes("all") ? IDS : raw;
   if (!gate.length || gate.some(x => !IDS.includes(x))) { console.log("::error::assistants must be all, or a list of claude, chatgpt, copilot, gemini."); process.exit(1); }
   // r is the newest check result. A later attempt that the API refuses (rate limit) never throws it away.
@@ -152,14 +152,18 @@ async function prComment(r, report, verdictText) {
   // Claude's verdict is the top-level one; the others come from clients[]. An older API answer without clients gates on Claude only.
   const cl = Array.isArray(r.clients) ? r.clients : [];
   if (!cl.length && gate.some(id => id !== "claude")) console.log("::warning::The check API returned no per-assistant verdicts, so Claude's verdict gated this run.");
-  const verdictOf = id => id === "claude" || !cl.length ? r.verdict : ((cl.find(c => c.id === id) || {}).verdict || null);
+  // Claude's verdict is always known; another assistant's only when the API listed it (else null: "unknown", and it can't gate).
+  const verdictOf = id => id === "claude" ? r.verdict : ((cl.find(c => c.id === id) || {}).verdict || null);
+  for (const id of gate) if (cl.length && !verdictOf(id)) console.log(`::warning::The check API returned no verdict for ${id}, so it did not gate this run.`);
   const nameOf = id => (cl.find(c => c.id === id) || {}).name || (id === "claude" ? "Claude" : id);
   const bad = gate.map(id => [id, verdictOf(id)]).filter(([, v]) => v && ((failOn === "fail" && v === "broken") || (failOn === "warn" && v !== "healthy")));
-  // The headline follows the gate: a gated assistant that fails while Claude is fine leads with that assistant's own verdict.
+  // The headline follows the gate (whatever fail-on says): a gated assistant worse off than Claude leads with its own verdict.
   const rank = v => ({ healthy: 0, "needs attention": 1, broken: 2 })[v] ?? 0;
-  const lead = cl.length ? bad.filter(([id]) => id !== "claude").sort((x, y) => rank(y[1]) - rank(x[1])).find(([, v]) => rank(v) > rank(r.verdict)) : null;
+  const lead = gate.includes("claude") && rank(r.verdict) === 2 ? null : gate.filter(id => id !== "claude").map(id => [id, verdictOf(id)]).filter(([, v]) => v).sort((x, y) => rank(y[1]) - rank(x[1])).find(([, v]) => rank(v) > (gate.includes("claude") ? rank(r.verdict) : -1) && rank(v) > 0);
   const leadClient = lead && cl.find(c => c.id === lead[0]);
   if (leadClient) { verdictText = leadClient.text || `${leadClient.name} can't connect`; r.head = leadClient.verdict === "broken" ? "broken" : "needs attention"; }
+  // Every gated assistant healthy: say so for all of them, not only Claude.
+  if (!leadClient && gate.length > 1 && cl.length && gate.every(id => verdictOf(id) === "healthy")) verdictText = "Every assistant can connect";
   const report = r.report_url || (r.report_id ? `https://connectorvet.ai/r/${r.report_id}` : "");
   say(r.summary);
   if (r.cached) say(`Cached: ${r.note || "this URL was checked less than a minute ago, so this is that result."}`);
@@ -178,7 +182,14 @@ async function prComment(r, report, verdictText) {
     "", (report && /^https:\/\//.test(report) ? `[Shareable report](${encodeURI(report)}) · ` : "") + "Checked the way AI assistants connect, by [connectorvet](https://connectorvet.ai)." + (r.cached ? " Cached result from the last minute." : ""),
     ...(r.fix_prompt ? ["", "<details><summary>Fix brief for a coding agent</summary>", "", fence(r.fix_prompt) + "text", r.fix_prompt, fence(r.fix_prompt), "</details>"] : []),
   ].join("\n"));
-  out("verdict", r.verdict); out("report-url", report); out("fix-prompt", r.fix_prompt || "");
+  // verdict: the worst verdict among the gated assistants. Per assistant: <id>-verdict, plus all of them as JSON in assistants.
+  const each = Object.fromEntries(IDS.map(id => [id, verdictOf(id) || "unknown"]));
+  const worst = gate.map(id => each[id]).filter(v => v !== "unknown").sort((x, y) => rank(y) - rank(x))[0] || r.verdict;
+  out("verdict", worst);
+  for (const id of IDS) out(`${id}-verdict`, each[id]);
+  out("assistants", JSON.stringify(each));
+  out("report-url", report); out("fix-prompt", r.fix_prompt || "");
+  r.worst = worst;
   await prComment(r, report, verdictText).catch(e => say(`Pull request comment skipped: ${e.message}`));
   // Claude's verdict is the top-level one; the others come from clients[] (older API answers have none: Claude only).
   if (bad.length) {

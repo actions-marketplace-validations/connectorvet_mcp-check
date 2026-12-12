@@ -17,10 +17,23 @@ jobs:
         with:
           url: https://huggingface.co/mcp
           comment: always
+          fail-on: never
       - name: Outputs are set
         env:
           VERDICT: ${{ steps.mcp.outputs.verdict }}
           REPORT: ${{ steps.mcp.outputs.report-url }}
+          ASSISTANTS: ${{ steps.mcp.outputs.assistants }}
+          GEMINI: ${{ steps.mcp.outputs.gemini-verdict }}
         run: |
-          echo "verdict=$VERDICT report=$REPORT"
-          test -n "$VERDICT" && test -n "$REPORT"
+          echo "verdict=$VERDICT report=$REPORT assistants=$ASSISTANTS gemini=$GEMINI"
+          test -n "$REPORT"
+          ok='^(healthy|needs attention|broken)$'
+          [[ "$VERDICT" =~ $ok ]] && [[ "$GEMINI" =~ $ok ]]
+          echo "$ASSISTANTS" | jq -e '[.claude, .chatgpt, .copilot, .gemini] | all(. == "healthy" or . == "needs attention" or . == "broken")'
+      - name: Claude-only gate still works
+        uses: ./
+        with:
+          url: https://huggingface.co/mcp
+          assistants: claude
+          comment: never
+          retries: 0
