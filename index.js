@@ -72,7 +72,9 @@ function assistantsLine(r) {
   const c = Array.isArray(r.clients) ? r.clients : [];
   if (!c.length) return "";
   const mark = v => v === "broken" ? "❌" : v === "healthy" ? "✅" : "⚠️";
-  return `**Agents:** ${c.map(x => `${mark(x.verdict)} ${esc(x.name)}`).join(" · ")} (${c.filter(x => x.verdict !== "broken").length} of ${c.length} can connect)`;
+  // Named, not counted: "4 of 4" reads like a low score. The API's assistants.text says it in words.
+  const words = r.assistants && typeof r.assistants.text === "string" && !/\d of \d/.test(r.assistants.text) ? ` (${esc(r.assistants.text)})` : "";
+  return `**Agents:** ${c.map(x => `${mark(x.verdict)} ${esc(x.name)}`).join(" · ")}${words}`;
 }
 
 // ---- Agent-readiness grade ----
@@ -92,7 +94,9 @@ function readinessLines(r) {
   if (!/^[A-F]$/.test(g)) return [`**Agent-readiness grade:** ${g}${rd.text ? `. ${esc(rd.text)}` : ""} ([how it works](${encodeURI(method)}))`, ""];
   const fixes = Array.isArray(rd.fixes) ? rd.fixes : [];
   const more = fixes.length - Math.min(5, fixes.length) + (Number(rd.more) || 0);
-  return [`**Agent-readiness grade: ${g}${rd.score != null && rd.score !== "" ? ` (${Number(rd.score)}/100)` : ""}**${rd.text ? `. ${esc(rd.text)}` : ""}`,
+  // rd.text repeats the grade ("Agent-readiness grade B (87/100).") on graded results: don't print it twice.
+  const extra = rd.text && !/^Agent-readiness grade [A-F]\b/.test(rd.text) ? `. ${esc(rd.text)}` : "";
+  return [`**Agent-readiness grade: ${g}${rd.score != null && rd.score !== "" ? ` (${Number(rd.score)}/100)` : ""}**${extra}`,
     ...(fixes.length ? ["", ...fixes.slice(0, 5).map(f => `- ${esc(f.tool)}: ${esc(f.line)}`), ...(more > 0 ? [`- and ${more} more in the report`] : [])] : []),
     "", `[How the grade works](${encodeURI(method)})`, ""];
 }
@@ -190,7 +194,12 @@ async function prComment(r, report, verdictText) {
   const leadClient = lead && cl.find(c => c.id === lead[0]);
   if (leadClient) { verdictText = leadClient.text || `${leadClient.name} can't connect`; r.head = leadClient.verdict === "broken" ? "broken" : "needs attention"; }
   // Every gated agent healthy: say so for all of them, not only Claude.
-  if (!leadClient && gate.length > 1 && cl.length && gate.every(id => verdictOf(id) === "healthy")) verdictText = "Every agent can connect";
+  if (!leadClient && gate.length > 1 && cl.length && gate.every(id => verdictOf(id) === "healthy")) verdictText = "Ready for every major agent";
+  // AI-led: once the API has graded the tools, the headline leads with what the grade means ("Agent-ready, grade A").
+  const hl = r.headline && typeof r.headline.title === "string" && /^[A-F]$/.test(r.headline.grade || "") ? r.headline : null;
+  // Only when nothing needs fixing: warnings or agents that can't connect keep their own words, with the grade after them.
+  const clean = r.verdict === "healthy" && !(r.assistants && Array.isArray(r.assistants.cant) && r.assistants.cant.length);
+  if (hl) verdictText = !leadClient && clean ? `${hl.title}, grade ${hl.grade}` : `${verdictText} (agent-readiness grade ${hl.grade})`;
   const report = r.report_url || (r.report_id ? `https://connectorvet.ai/r/${r.report_id}` : "");
   say(r.summary);
   if (r.cached) say(`Cached: ${r.note || "this URL was checked less than a minute ago, so this is that result."}`);
