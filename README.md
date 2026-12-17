@@ -190,5 +190,15 @@ connectorvet is also an MCP server, so your coding agent can run the check itsel
 - Gemini CLI: `gemini extensions install https://github.com/connectorvet/mcp-check`
 - VS Code: add `https://connectorvet.ai/mcp` as an HTTP MCP server
 
+## What each check means
+
+The checks in the report each have a page, with what they test, which agents need them and how to fix them:
+
+- [All checks, one page each](https://connectorvet.ai/checks)
+- [MCP server rules for every agent, in one table](https://connectorvet.ai/guides/mcp-server-rules-every-agent)
+- [Callback URLs each agent signs in with](https://connectorvet.ai/guides/mcp-oauth-redirect-uri-not-allowed)
+- [What each agent directory checks before listing a server](https://connectorvet.ai/directories)
+- [Every guide](https://connectorvet.ai/guides)
+
 Claude is a trademark of Anthropic. ChatGPT is a trademark of OpenAI. GitHub Copilot is a trademark of the Microsoft
 group of companies. Gemini is a trademark of Google LLC.
