@@ -177,16 +177,27 @@ curl --fail "https://mcp.connectorvet.ai/api/check?url=https://your-app.com/mcp&
 
 ## Watch it between deploys
 
-The [Builder pass](https://connectorvet.ai/#pricing) runs a quick check every 5 minutes and the full check for every
-agent hourly, with sign-in tests, tool-call tests, alerts and a status page, for up to 3 servers. The Agency plan
-covers 25 servers with a quick check every minute.
+The Action checks at deploy time. A CDN rule, an expired certificate or an identity provider's change can break a
+server between deploys. Every run's report offers a free email alert the day it breaks. The
+[Solo plan](https://connectorvet.ai/#pricing) ($9/month) runs a quick check every 15 minutes and the full check for
+every agent hourly, with sign-in tests and alerts, for one server; the Builder pass covers 3 servers every 5 minutes and
+the Agency plan 25 servers every minute.
 
 ## Use connectorvet from your agent
 
-connectorvet is also an MCP server, so your coding agent can run the check itself:
+connectorvet is also an MCP server, so your coding agent can run the check itself.
+
+As a plugin, with a skill that checks the deployed server, fixes what fails in your code and rechecks after the deploy:
+
+- Claude Code: `/plugin install connectorvet --marketplace connectorvet/mcp-check`
+  (before Claude Code 2.1.275: `/plugin marketplace add connectorvet/mcp-check`, then `/plugin install connectorvet@connectorvet`)
+- Codex: `codex plugin marketplace add connectorvet/mcp-check`, then install connectorvet from the plugin list
+
+Or the MCP server alone:
 
 - Claude Code: `claude mcp add --transport http connectorvet https://connectorvet.ai/mcp`
 - Codex: `codex mcp add connectorvet --url https://connectorvet.ai/mcp`
+- Cline and other agents that install from a repo: see [llms-install.md](llms-install.md)
 - Gemini CLI: `gemini extensions install https://github.com/connectorvet/mcp-check`
 - VS Code: add `https://connectorvet.ai/mcp` as an HTTP MCP server
 
